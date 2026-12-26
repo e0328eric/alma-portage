@@ -3,8 +3,11 @@
 My Gentoo Portage configuration, a small personal overlay, and a script that
 restores all of it on a fresh install.
 
-The system is amd64 with OpenRC, the `default/linux/amd64/23.0` profile, Gentoo's
-`x86-64-v3` binary packages, and Intel + NVIDIA graphics.
+The system is amd64 with OpenRC, the `default/linux/amd64/23.0` profile, packages
+built from source for `x86-64-v3`, and Intel + NVIDIA graphics.
+
+Binary packages are off by default. `binrepos.conf` is kept so that
+`emerge --getbinpkg <package>` still works for a single large package.
 
 ## Layout
 

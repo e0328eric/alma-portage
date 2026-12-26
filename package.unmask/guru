@@ -5,3 +5,4 @@ gui-apps/quickshell::guru
 gui-libs/scenefx::guru
 gui-apps/wlr-randr::guru
 dev-vcs/lazygit::guru
+app-text/typst::guru

@@ -1,0 +1,22 @@
+# USE flags that the official binary packages were built with. When building
+# from source, they have to be requested here.
+
+# qtbase is built with opengl, and qttools has to match
+dev-qt/qttools opengl
+media-libs/freetype harfbuzz
+media-libs/libepoxy X
+net-wireless/wpa_supplicant dbus
+app-text/xmlto text
+
+# 32-bit libraries for steam-launcher (mesa, vulkan-loader, nvidia-drivers)
+dev-libs/libffi abi_x86_32
+sys-libs/zlib abi_x86_32
+virtual/zlib abi_x86_32
+x11-libs/libXau abi_x86_32
+x11-libs/libXdmcp abi_x86_32
+x11-libs/libXext abi_x86_32
+x11-libs/libXfixes abi_x86_32
+x11-libs/libXxf86vm abi_x86_32
+x11-libs/libxcb abi_x86_32
+x11-libs/libxshmfence abi_x86_32
+x11-libs/xcb-util-keysyms abi_x86_32
