@@ -1,0 +1,7 @@
+app-misc/keyd::guru
+acct-group/keyd::guru
+gui-wm/mangowm::guru
+gui-apps/quickshell::guru
+gui-libs/scenefx::guru
+gui-apps/wlr-randr::guru
+dev-vcs/lazygit::guru
