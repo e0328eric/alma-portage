@@ -7,6 +7,10 @@ media-libs/mesa X
 sys-auth/seatd elogind
 www-client/vivaldi proprietary-codecs
 dev-libs/libportal qt6
+net-wireless/blueman nls pulseaudio
+media-video/pipewire dbus
+gnome-base/gvfs udisks
+app-crypt/gcr gtk
 
 # required by games-util/steam-launcher-1.0.0.87_p1794536281::steam-overlay[vulkan]
 # required by games-util/steam-launcher (argument)

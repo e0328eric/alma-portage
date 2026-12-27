@@ -11,6 +11,7 @@ app-i18n/fcitx-qt
 app-misc/fastfetch
 app-misc/keyd
 app-shells/fish
+app-text/typst
 app-text/zathura
 app-text/zathura-djvu
 app-text/zathura-pdf-mupdf
@@ -25,14 +26,18 @@ gui-apps/quickshell
 gui-apps/sddm
 gui-apps/wl-clipboard
 gui-apps/wlr-randr
+gui-libs/gtk-layer-shell
 gui-libs/xdg-desktop-portal-wlr
 gui-wm/mangowm
+mate-base/caja
+media-fonts/fira-code
 media-fonts/nanum
 media-fonts/symbols-nerd-font
 net-misc/chrony
 net-misc/dhcpcd
 net-misc/networkmanager
 net-misc/synology-drive
+net-wireless/blueman
 sys-auth/seatd
 sys-boot/efibootmgr
 sys-boot/grub
