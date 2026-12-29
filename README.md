@@ -96,3 +96,10 @@ rename the ebuild to the new version and regenerate the manifest:
 cd alma-repo/net-misc/synology-drive
 doas ebuild synology-drive-<version>.ebuild manifest
 ```
+
+### Audio Init
+```
+rc-update --user add pipewire default
+rc-update --user add wireplumber default
+rc-update --user add pipewire-pulse default
+```

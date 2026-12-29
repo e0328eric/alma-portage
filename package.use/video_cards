@@ -1,0 +1,3 @@
+*/* VIDEO_CARDS: -* nvidia intel
+# Set global USEflags to use all Nvidia features.
+*/* nvidia vdpau nvenc
