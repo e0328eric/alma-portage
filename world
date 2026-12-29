@@ -41,6 +41,8 @@ net-misc/chrony
 net-misc/dhcpcd
 net-misc/networkmanager
 net-misc/synology-drive
+net-print/cups
+net-print/cups-meta
 net-wireless/blueman
 sys-auth/seatd
 sys-boot/efibootmgr

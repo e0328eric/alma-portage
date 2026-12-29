@@ -12,6 +12,8 @@ media-video/pipewire dbus
 gnome-base/gvfs udisks
 app-crypt/gcr gtk
 app-admin/doas persist
+net-print/cups-meta pdf
+net-print/libcupsfilters pdf
 
 # required by games-util/steam-launcher-1.0.0.87_p1794536281::steam-overlay[vulkan]
 # required by games-util/steam-launcher (argument)
