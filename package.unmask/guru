@@ -6,3 +6,5 @@ gui-libs/scenefx::guru
 gui-apps/wlr-randr::guru
 dev-vcs/lazygit::guru
 app-text/typst::guru
+media-sound/pipemixer::guru
+media-fonts/nerdfonts::guru
