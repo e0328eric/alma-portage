@@ -6,3 +6,4 @@ gui-libs/wlroots X
 media-libs/libglvnd X abi_x86_32
 x11-base/xwayland libei
 x11-libs/libXrandr abi_x86_32
+media-libs/libsdl3 opengl pipewire vulkan usb

@@ -8,3 +8,4 @@ dev-vcs/lazygit::guru
 app-text/typst::guru
 media-sound/pipemixer::guru
 media-fonts/nerdfonts::guru
+games-util/protonplus::guru

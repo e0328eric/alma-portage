@@ -3,6 +3,7 @@ app-admin/sysklogd
 app-editors/neovim
 app-editors/vim
 app-emulation/qemu
+app-emulation/wine-vanilla
 app-eselect/eselect-repository
 app-i18n/fcitx
 app-i18n/fcitx-anthy
@@ -16,12 +17,17 @@ app-text/typst
 app-text/zathura
 app-text/zathura-djvu
 app-text/zathura-pdf-mupdf
+dev-debug/gdb
 dev-libs/weston
 dev-qt/qtmultimedia
 dev-qt/qtsvg
 dev-util/claude-code
+dev-util/perf
 dev-vcs/git
 dev-vcs/lazygit
+games-misc/the-honkers-railway-launcher
+games-util/heroic-bin
+games-util/protonplus
 games-util/steam-launcher
 gui-apps/quickshell
 gui-apps/sddm
