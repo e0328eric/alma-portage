@@ -44,6 +44,7 @@ net-misc/synology-drive
 net-print/cups
 net-print/cups-meta
 net-wireless/blueman
+sys-apps/xdg-desktop-portal-gtk
 sys-auth/seatd
 sys-boot/efibootmgr
 sys-boot/grub
@@ -63,4 +64,5 @@ x11-drivers/nvidia-drivers
 x11-libs/libdrm
 x11-misc/prime-run
 x11-terms/kitty
+x11-themes/adwaita-qt
 x11-themes/hicolor-icon-theme
