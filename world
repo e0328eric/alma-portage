@@ -45,8 +45,10 @@ media-fonts/nanum
 media-fonts/nerdfonts
 media-fonts/symbols-nerd-font
 media-sound/pipemixer
+media-video/mpv
 media-video/obs-studio
 net-im/signal-desktop-bin
+net-im/zoom
 net-misc/chrony
 net-misc/dhcpcd
 net-misc/networkmanager
@@ -65,7 +67,6 @@ sys-boot/shim
 sys-firmware/sof-firmware
 sys-fs/btrfs-progs
 sys-kernel/gentoo-kernel-bin
-sys-kernel/gentoo-kernel-bin:7.3.11
 sys-kernel/gentoo-sources:7.3.11-r1
 sys-kernel/installkernel
 sys-kernel/linux-firmware
