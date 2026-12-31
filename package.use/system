@@ -8,15 +8,17 @@ sys-auth/seatd elogind
 www-client/vivaldi proprietary-codecs
 dev-libs/libportal qt6
 net-wireless/blueman nls pulseaudio
-media-video/pipewire dbus
+media-video/pipewire dbus pipewire-alsa
 gnome-base/gvfs udisks
 app-crypt/gcr gtk
 app-admin/doas persist
 net-print/cups-meta pdf
 net-print/libcupsfilters pdf
-media-video/mpv -vdpau
+media-video/mpv pipewire -vdpau
 media-video/ffmpeg x264 opus
 media-video/obs-studio screencast pulseaudio
+dev-qt/qt5compat qml
+
 # required by dev-qt/qtbase[X] (global USE has -X)
 x11-libs/libxkbcommon X
 
