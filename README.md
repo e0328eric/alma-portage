@@ -1,7 +1,7 @@
 # alma-portage
 
-My Gentoo Portage configuration, a small personal overlay, and a script that
-restores all of it on a fresh install.
+My Gentoo Portage configuration, a small personal overlay, and the steps to
+restore all of it on a fresh install.
 
 The system is amd64 with OpenRC, the `default/linux/amd64/23.0` profile, packages
 built from source for `x86-64-v3`, and Intel + NVIDIA graphics.
@@ -13,10 +13,10 @@ Binary packages are off by default. `binrepos.conf` is kept so that
 
 | Path | Contents |
 |---|---|
-| `make.conf`, `package.*`, `repos.conf`, `binrepos.conf`, `savedconfig` | Portage configuration, linked from `/etc/portage` |
+| `make.conf`, `package.*`, `repos.conf`, `binrepos.conf`, `savedconfig`, `patches` | Portage configuration, linked from `/etc/portage` |
 | `world` | Copy of `/var/lib/portage/world`, the packages I installed on purpose |
 | `alma-repo` | Personal overlay |
-| `bootstrap.sh` | Restores everything above on a fresh install |
+| `bootstrap.c` | Small program that installs the packages in `world` |
 
 `/etc/portage` contains symlinks to the files here, so editing this repo changes
 the live configuration and nothing has to be copied back. Two things stay in
@@ -37,8 +37,9 @@ cp /var/lib/portage/world ~/Github/alma-portage/world
 Packages installed with `--oneshot` are not in the world file, so they are not
 restored.
 
-New overlays and services are not recorded anywhere automatically. Add them to
-`overlays` and `services_default` in `bootstrap.sh`.
+Overlays added with `eselect repository` are recorded in `repos.conf`. New services
+are not recorded anywhere automatically. Add them to the service step in
+[Restoring on a new system](#restoring-on-a-new-system).
 
 `dispatch-conf` does not follow the symlinks. If Portage writes a `._cfg0000_*`
 file into one of the linked directories, it shows up in `git status` and has to
@@ -66,22 +67,76 @@ be merged by hand.
 
 5. On different hardware, adjust `MAKEOPTS`, `COMMON_FLAGS` and `VIDEO_CARDS` in
    `make.conf`.
-6. As root, run the script:
+6. Let the `portage` user reach `alma-repo` inside the home directory:
 
    ```sh
-   /home/almagest/Github/alma-portage/bootstrap.sh
+   chmod o+x /home/almagest
    ```
 
-The script links the configuration (moving existing files to
-`/etc/portage.bak.<date>`), syncs the overlays, installs the packages in `world`,
-enables the services, and adds the user to the needed groups. It can be run again
-after a failed build.
+The remaining steps are run as root.
 
-It does not handle:
+7. Link the configuration. Existing files are moved to `/etc/portage.bak`. Run this
+   only once:
+
+   ```sh
+   mkdir /etc/portage.bak
+   cd /etc/portage
+   for f in make.conf binrepos.conf repos.conf savedconfig patches \
+            package.accept_keywords package.license package.mask \
+            package.unmask package.use; do
+       [ -e "$f" ] && mv "$f" /etc/portage.bak/
+       ln -s "/home/almagest/Github/alma-portage/$f" "$f"
+   done
+   ```
+
+8. Set the profile and sync the overlays:
+
+   ```sh
+   eselect profile set default/linux/amd64/23.0
+   emaint sync --auto
+   ```
+
+9. Install the packages in `world`. `bootstrap` looks for `world` in the current
+   directory, so run it from the repo:
+
+   ```sh
+   cd /home/almagest/Github/alma-portage
+   cc -o /tmp/bootstrap bootstrap.c
+   /tmp/bootstrap
+   ```
+
+   It runs `emerge -avn` with every package in the list. Packages that are already
+   installed are skipped, so it can be run again after a failed build.
+
+10. Rebuild the stage3 packages that are affected by the new USE flags:
+
+    ```sh
+    emerge -avuDN @world
+    ```
+
+11. Set `DISPLAYMANAGER="sddm"` in `/etc/conf.d/display-manager`, then enable the
+    services:
+
+    ```sh
+    rc-update add elogind boot
+    for s in NetworkManager bluetooth chronyd cronie cupsd dhcpcd \
+             display-manager keyd sysklogd; do
+        rc-update add "$s" default
+    done
+    ```
+
+12. Add the user to the needed groups:
+
+    ```sh
+    usermod -aG wheel,audio,video,lp,lpadmin almagest
+    ```
+
+These steps do not cover:
 
 - the boot loader (`grub-install`, then `grub-mkconfig -o /boot/grub/grub.cfg`)
 - locale, timezone and `fstab`
 - `/etc/doas.conf`, `/etc/keyd` and `/etc/sddm.conf.d`
+- the audio, NVIDIA and open file limit settings, which are described below
 
 ## alma-repo
 
@@ -124,4 +179,16 @@ echo "options nvidia NVreg_DynamicPowerManagement=0x00" | doas tee /etc/modprobe
 After rebooting, check `Runtine D3 Status` is `Disabled`.
 ```
 cat /proc/driver/nvidia/gpus/0000:01:00.0/power
+```
+
+### raise the open file limit
+OpenRC keeps the kernel default hard limit of 4096 open files per process. That is
+too low for some Wine/Proton games: Silver Palace stopped at a black screen with
+`Too many open files` in the Heroic log.
+```
+echo 'almagest hard nofile 524288' | doas tee /etc/security/limits.d/30-nofile.conf
+```
+After rebooting, check that this prints `524288`.
+```
+ulimit -Hn
 ```
