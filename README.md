@@ -103,3 +103,25 @@ rc-update --user add pipewire default
 rc-update --user add wireplumber default
 rc-update --user add pipewire-pulse default
 ```
+
+## eix
+eix is a portage package search tool
+```
+doas eix-update # use once
+
+eix mpv              # 이름에 mpv가 들어간 패키지
+eix -e mpv           # 이름이 정확히 mpv인 패키지
+eix -S "video player"  # 설명에서 검색
+eix -I               # 설치된 패키지
+eix -Iu              # 설치된 것 중 업데이트 가능한 패키지
+eix -c mpv           # 한 줄씩 간략히
+```
+
+### disable suspend of GPU
+```
+echo "options nvidia NVreg_DynamicPowerManagement=0x00" | doas tee /etc/modprobe.d/nvidia-power.conf
+```
+After rebooting, check `Runtine D3 Status` is `Disabled`.
+```
+cat /proc/driver/nvidia/gpus/0000:01:00.0/power
+```

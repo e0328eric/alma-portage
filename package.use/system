@@ -1,6 +1,6 @@
 sys-kernel/installkernel dracut grub -efistub
 >=sys-boot/grub-2.16-r2 mount
->=dev-qt/qtbase-6.12.1-r2 opengl vulkan
+>=dev-qt/qtbase-6.12.1-r2 opengl vulkan X
 >=dev-qt/qtdeclarative-6.12.1 opengl vulkan
 dev-cpp/cpptrace unwind
 media-libs/mesa X
@@ -14,6 +14,11 @@ app-crypt/gcr gtk
 app-admin/doas persist
 net-print/cups-meta pdf
 net-print/libcupsfilters pdf
+media-video/mpv -vdpau
+media-video/ffmpeg x264 opus
+media-video/obs-studio screencast pulseaudio
+# required by dev-qt/qtbase[X] (global USE has -X)
+x11-libs/libxkbcommon X
 
 # net-wireless/blueman and x11-misc/notification-daemon need gtk+[X],
 # which in turn needs cairo[X] (global USE has -X)

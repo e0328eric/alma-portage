@@ -1,5 +1,6 @@
 app-admin/doas
 app-admin/sysklogd
+app-arch/lz4
 app-editors/neovim
 app-editors/vim
 app-emulation/qemu
@@ -12,6 +13,8 @@ app-i18n/fcitx-hangul
 app-i18n/fcitx-qt
 app-misc/fastfetch
 app-misc/keyd
+app-portage/eix
+app-portage/gentoolkit
 app-shells/fish
 app-text/typst
 app-text/zathura
@@ -42,11 +45,13 @@ media-fonts/nanum
 media-fonts/nerdfonts
 media-fonts/symbols-nerd-font
 media-sound/pipemixer
+media-video/obs-studio
 net-im/signal-desktop-bin
 net-misc/chrony
 net-misc/dhcpcd
 net-misc/networkmanager
 net-misc/synology-drive
+net-misc/yt-dlp
 net-print/cups
 net-print/cups-meta
 net-wireless/blueman
@@ -61,6 +66,7 @@ sys-firmware/sof-firmware
 sys-fs/btrfs-progs
 sys-kernel/gentoo-kernel-bin
 sys-kernel/gentoo-kernel-bin:7.3.11
+sys-kernel/gentoo-sources:7.3.11-r1
 sys-kernel/installkernel
 sys-kernel/linux-firmware
 sys-process/btop

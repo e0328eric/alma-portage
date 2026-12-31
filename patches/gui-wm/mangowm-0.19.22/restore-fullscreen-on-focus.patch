@@ -1,0 +1,86 @@
+Restore fullscreen when focus returns to an X11 window in the scroller layout.
+
+Wine/Proton leaves fullscreen on its own once the scroller moves its window off
+the output (mangowm/mango#1697). Remember that and restore it on focus.
+
+--- a/include/mango/manage/client.h
++++ b/include/mango/manage/client.h
+@@ -120,6 +120,11 @@
+ 	 * record is dropped when the client asks to change itself or on (re)map. */
+ 	int32_t xwl_req_x, xwl_req_y, xwl_req_w, xwl_req_h;
+ 	bool xwl_req_valid;
++	/* left fullscreen on its own while scrolled aside, restore on focus */
++	bool restore_fullscreen;
++	/* fullscreen when it was scrolled aside / when it got focus back */
++	bool fullscreen_aside;
++	uint32_t fullscreen_refocus_time;
+ #endif
+ 	uint32_t bw;
+ 	uint32_t tags, oldtags;
+--- a/src/manage/client.c
++++ b/src/manage/client.c
+@@ -2231,6 +2231,9 @@
+ void init_client_properties(Client *c) {
+ #ifdef XWAYLAND
+ 	c->xwl_req_valid = false;
++	c->restore_fullscreen = false;
++	c->fullscreen_aside = false;
++	c->fullscreen_refocus_time = 0;
+ 	c->xwl_req_x = 0;
+ 	c->xwl_req_y = 0;
+ 	c->xwl_req_w = 0;
+@@ -2936,8 +2939,25 @@
+ 	if (!c || c->iskilling || client_is_parked(c))
+ 		return;
+ 
++	/* The scroller moves a fullscreen window off the output when another tiled
++	 * window is focused. Wine leaves fullscreen as soon as its window no longer
++	 * covers the monitor: remember that and restore it on focus. */
++	bool restore = client_is_x11(c) && c->mon && c->isfullscreen &&
++				   !c->isfloating && !client_wants_fullscreen(c) &&
++				   is_scroller_layout(c->mon) && c->mon->sel &&
++				   c->mon->sel != c && ISSCROLLTILED(c->mon->sel);
++
++	/* The same request can arrive late, after a quick switch back. */
++	if (client_is_x11(c) && c->mon && c->isfullscreen && c->mon->sel == c &&
++		!client_wants_fullscreen(c) && c->fullscreen_refocus_time &&
++		get_now_in_ms() - c->fullscreen_refocus_time < 500) {
++		client_set_fullscreen(c, 1, true);
++		return;
++	}
++
+ 	client_move_to_requested_fullscreen_output(c);
+ 	client_set_fullscreen(c, client_wants_fullscreen(c), true);
++	c->restore_fullscreen = restore;
+ }
+ 
+ void handle_client_request_maximize(struct wl_listener *listener, void *data) {
+@@ -3218,6 +3238,20 @@
+ 		wl_list_remove(&c->flink);
+ 		wl_list_insert(&server.focus_stack, &c->flink);
+ 
++		if (c->restore_fullscreen && !c->isfloating && !c->ismaximizescreen &&
++			is_scroller_layout(c->mon))
++			client_set_fullscreen(c, 1, true);
++
++		if (last_focus_client && last_focus_client != c &&
++			last_focus_client->mon == c->mon && last_focus_client->isfullscreen &&
++			ISSCROLLTILED(last_focus_client) && ISSCROLLTILED(c) &&
++			is_scroller_layout(c->mon))
++			last_focus_client->fullscreen_aside = true;
++		if (c->fullscreen_aside) {
++			c->fullscreen_aside = false;
++			c->fullscreen_refocus_time = get_now_in_ms();
++		}
++
+ 		if (c && server.selected_monitor->prevsel &&
+ 			TAGMATCH(server.selected_monitor->prevsel,
+ 					 server.selected_monitor) &&
+@@ -3716,6 +3750,7 @@
+ 	if (c->mon->isoverview)
+ 		return;
+ 
++	c->restore_fullscreen = false;
+ 	c->isfullscreen = fullscreen;
+ 
+ 	client_notify_fullscreen(c, fullscreen);

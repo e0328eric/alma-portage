@@ -1,6 +1,6 @@
 gui-apps/sddm-gentoo-config weston
 dev-libs/weston kiosk
-dev-qt/qtmultimedia qml opengl vulkan
+dev-qt/qtmultimedia qml opengl vulkan X
 dev-qt/qtquick3d opengl vulkan
 sys-libs/zlib minizip
 sys-libs/minizip-ng compat
