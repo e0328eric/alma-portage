@@ -192,3 +192,8 @@ After rebooting, check that this prints `524288`.
 ```
 ulimit -Hn
 ```
+
+# Break Nvidia GPU power limit
+```
+doas rc-update add nvidia-powerd default
+```
