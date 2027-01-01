@@ -1,5 +1,5 @@
 media-video/pipewire sound-server
-x11-drivers/nvidia-drivers X dist-kernel modules-sign powerd -tools
+x11-drivers/nvidia-drivers X modules-sign powerd -tools
 gui-wm/mangowm::guru X
 gui-libs/scenefx::guru X
 gui-libs/wlroots X
