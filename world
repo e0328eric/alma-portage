@@ -47,6 +47,8 @@ media-fonts/symbols-nerd-font
 media-sound/pipemixer
 media-video/mpv
 media-video/obs-studio
+net-firewall/iptables
+net-firewall/ufw
 net-im/signal-desktop-bin
 net-im/zoom
 net-misc/chrony
@@ -56,8 +58,11 @@ net-misc/synology-drive
 net-misc/yt-dlp
 net-print/cups
 net-print/cups-meta
+net-vpn/openvpn
 net-wireless/blueman
+sys-apps/usbutils
 sys-apps/xdg-desktop-portal-gtk
+sys-auth/fprintd
 sys-auth/seatd
 sys-boot/efibootmgr
 sys-boot/grub
@@ -66,6 +71,7 @@ sys-boot/os-prober
 sys-boot/shim
 sys-firmware/sof-firmware
 sys-fs/btrfs-progs
+sys-fs/genfstab
 sys-kernel/gentoo-kernel-bin
 sys-kernel/gentoo-sources:7.3.11-r1
 sys-kernel/installkernel

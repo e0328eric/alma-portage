@@ -1,5 +1,5 @@
 media-video/pipewire sound-server
-x11-drivers/nvidia-drivers X dist-kernel modules-sign -tools
+x11-drivers/nvidia-drivers X dist-kernel modules-sign powerd -tools
 gui-wm/mangowm::guru X
 gui-libs/scenefx::guru X
 gui-libs/wlroots X
@@ -7,3 +7,4 @@ media-libs/libglvnd X abi_x86_32
 x11-base/xwayland libei
 x11-libs/libXrandr abi_x86_32
 media-libs/libsdl3 opengl pipewire vulkan usb
+sys-apps/dbus abi_x86_32
