@@ -18,6 +18,7 @@ media-video/mpv pipewire -vdpau
 media-video/ffmpeg x264 opus
 media-video/obs-studio screencast pulseaudio
 dev-qt/qt5compat qml
+app-misc/fastfetch lua imagemagick
 
 # required by dev-qt/qtbase[X] (global USE has -X)
 x11-libs/libxkbcommon X

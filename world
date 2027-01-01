@@ -72,7 +72,6 @@ sys-boot/shim
 sys-firmware/sof-firmware
 sys-fs/btrfs-progs
 sys-fs/genfstab
-sys-kernel/gentoo-kernel-bin
 sys-kernel/gentoo-sources:7.3.11-r1
 sys-kernel/installkernel
 sys-kernel/linux-firmware

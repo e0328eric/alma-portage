@@ -1,2 +1,2 @@
 virtual/dist-kernel ~amd64
-=sys-kernel/gentoo-sources-7.3.11-r1 ~amd64
+sys-kernel/gentoo-sources ~amd64

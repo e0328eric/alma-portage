@@ -1,0 +1,2 @@
+dev-build/bmake LUA_SINGLE_TARGET: -* lua5-4
+app-misc/fastfetch LUA_SINGLE_TARGET: -* lua5-4
