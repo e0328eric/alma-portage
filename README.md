@@ -135,7 +135,8 @@ These steps do not cover:
 - the boot loader (`grub-install`, then `grub-mkconfig -o /boot/grub/grub.cfg`)
 - locale, timezone and `fstab`
 - `/etc/doas.conf`, `/etc/keyd` and `/etc/sddm.conf.d`
-- the GPU suspend and open file limit settings, which are described below
+- the GPU suspend, open file limit and SDDM touchpad settings, which are described
+  below
 
 ## alma-repo
 
@@ -224,6 +225,13 @@ After rebooting, check that this prints `524288`.
 ```
 ulimit -Hn
 ```
+
+### enable tap-to-click in SDDM
+The SDDM greeter runs in Weston, which turns tap-to-click off by default.
+```
+printf '[libinput]\nenable-tap=true\ntap-and-drag=true\n' | doas install -Dm644 /dev/stdin /etc/xdg/weston/weston.ini
+```
+It takes effect the next time the greeter starts.
 
 # Break Nvidia GPU power limit
 `bootstrap` does this.
