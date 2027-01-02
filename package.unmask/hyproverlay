@@ -1,0 +1,11 @@
+gui-wm/hyprland::hyproverlay
+gui-libs/aquamarine::hyproverlay
+gui-libs/hyprutils::hyproverlay
+dev-libs/hyprgraphics::hyproverlay
+gui-libs/hyprtoolkit::hyproverlay
+gui-libs/hyprland-guiutils::hyproverlay
+gui-libs/hyprcursor::hyproverlay
+dev-libs/hyprland-protocols::hyproverlay
+dev-libs/hyprlang::hyproverlay
+gui-libs/hyprwire::hyproverlay
+dev-util/hyprwayland-scanner::hyproverlay

@@ -1,0 +1,3 @@
+*/*::hyproverlay ~amd64
+*/*::alma-repo ~amd64
+dev-cpp/glaze ~amd64

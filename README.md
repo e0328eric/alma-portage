@@ -151,6 +151,38 @@ cd alma-repo/net-misc/synology-drive
 doas ebuild synology-drive-<version>.ebuild manifest
 ```
 
+### Hyprland and hyproverlay
+
+Hyprland is not in the Gentoo repository. It comes from
+[hyproverlay](https://codeberg.org/hyproverlay/hyproverlay). Like guru, the whole
+overlay is masked and only the 11 packages that Hyprland needs are allowed, in
+`package.unmask/hyproverlay`. If a new version needs another package from the overlay,
+add it there.
+
+```sh
+doas emaint sync -r hyproverlay
+doas emerge -av gui-wm/hyprland
+```
+
+If a new version is out but hyproverlay does not have it yet, add it to `alma-repo`.
+This example goes from 0.57.2 to 0.57.3:
+
+```sh
+cd ~/Github/alma-portage/alma-repo
+mkdir -p gui-wm/hyprland
+cp -r /var/db/repos/hyproverlay/gui-wm/hyprland/files gui-wm/hyprland/
+cp /var/db/repos/hyproverlay/gui-wm/hyprland/metadata.xml gui-wm/hyprland/
+cp /var/db/repos/hyproverlay/gui-wm/hyprland/hyprland-0.57.2.ebuild gui-wm/hyprland/hyprland-0.57.3.ebuild
+cd gui-wm/hyprland
+doas ebuild hyprland-0.57.3.ebuild manifest
+doas ebuild hyprland-0.57.3.ebuild clean compile
+doas emerge -av gui-wm/hyprland
+```
+
+Before the manifest step, compare `CMakeLists.txt` of the two versions and update
+`RDEPEND` and `DEPEND` if the required libraries changed. Delete the copy once
+hyproverlay has the same version.
+
 ### Audio Init
 `bootstrap` does this.
 ```
