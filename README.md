@@ -16,7 +16,7 @@ Binary packages are off by default. `binrepos.conf` is kept so that
 | `make.conf`, `package.*`, `repos.conf`, `binrepos.conf`, `savedconfig`, `patches` | Portage configuration, linked from `/etc/portage` |
 | `world` | Copy of `/var/lib/portage/world`, the packages I installed on purpose |
 | `alma-repo` | Personal overlay |
-| `bootstrap.c` | Small program that installs the packages in `world` |
+| `bootstrap.rs` | Single-file Rust program that syncs the repositories, installs the packages in `world` and enables the services |
 
 `/etc/portage` contains symlinks to the files here, so editing this repo changes
 the live configuration and nothing has to be copied back. Two things stay in
@@ -38,8 +38,8 @@ Packages installed with `--oneshot` are not in the world file, so they are not
 restored.
 
 Overlays added with `eselect repository` are recorded in `repos.conf`. New services
-are not recorded anywhere automatically. Add them to the service step in
-[Restoring on a new system](#restoring-on-a-new-system).
+are not recorded anywhere automatically. Add them to the lists at the top of
+`bootstrap.rs`.
 
 `dispatch-conf` does not follow the symlinks. If Portage writes a `._cfg0000_*`
 file into one of the linked directories, it shows up in `git status` and has to
@@ -53,10 +53,10 @@ be merged by hand.
 2. Create the user `almagest`. The repo has to be in
    `/home/almagest/Github/alma-portage`, because `repos.conf/alma-repo.conf`
    uses that path.
-3. As root, install git, which the stage3 does not include:
+3. As root, install git and Rust, which the stage3 does not include:
 
    ```sh
-   emerge --ask --oneshot dev-vcs/git
+   emerge --ask --oneshot dev-vcs/git dev-lang/rust-bin
    ```
 
 4. As the user, clone the repo:
@@ -89,24 +89,32 @@ The remaining steps are run as root.
    done
    ```
 
-8. Set the profile and sync the overlays:
+8. Set the profile:
 
    ```sh
    eselect profile set default/linux/amd64/23.0
-   emaint sync --auto
    ```
 
-9. Install the packages in `world`. `bootstrap` looks for `world` in the current
-   directory, so run it from the repo:
+9. Build and run `bootstrap`. It needs only `rustc`, not cargo. It looks for `world`
+   in the current directory, so run it from the repo:
 
    ```sh
    cd /home/almagest/Github/alma-portage
-   cc -o /tmp/bootstrap bootstrap.c
+   rustc --edition 2024 -o /tmp/bootstrap bootstrap.rs
    /tmp/bootstrap
    ```
 
-   It runs `emerge -avn` with every package in the list. Packages that are already
-   installed are skipped, so it can be run again after a failed build.
+   It runs three steps and stops at the first one that fails:
+
+   | Step | What it does |
+   |---|---|
+   | `sync` | Syncs every repository with `emaint sync --auto` |
+   | `world` | Runs `emerge -avn` with every package in `world` |
+   | `services` | Adds the system services, and the audio services of the user who owns the repo, with `rc-update` |
+
+   Everything that is already done is skipped, so it can be run again after a failed
+   build. To skip the sync, name the steps: `/tmp/bootstrap world services`. Use `-n`
+   to only print the commands.
 
 10. Rebuild the stage3 packages that are affected by the new USE flags:
 
@@ -114,16 +122,7 @@ The remaining steps are run as root.
     emerge -avuDN @world
     ```
 
-11. Set `DISPLAYMANAGER="sddm"` in `/etc/conf.d/display-manager`, then enable the
-    services:
-
-    ```sh
-    rc-update add elogind boot
-    for s in NetworkManager bluetooth chronyd cronie cupsd dhcpcd \
-             display-manager keyd sysklogd; do
-        rc-update add "$s" default
-    done
-    ```
+11. Set `DISPLAYMANAGER="sddm"` in `/etc/conf.d/display-manager`.
 
 12. Add the user to the needed groups:
 
@@ -136,7 +135,7 @@ These steps do not cover:
 - the boot loader (`grub-install`, then `grub-mkconfig -o /boot/grub/grub.cfg`)
 - locale, timezone and `fstab`
 - `/etc/doas.conf`, `/etc/keyd` and `/etc/sddm.conf.d`
-- the audio, NVIDIA and open file limit settings, which are described below
+- the GPU suspend and open file limit settings, which are described below
 
 ## alma-repo
 
@@ -153,6 +152,7 @@ doas ebuild synology-drive-<version>.ebuild manifest
 ```
 
 ### Audio Init
+`bootstrap` does this.
 ```
 rc-update --user add pipewire default
 rc-update --user add wireplumber default
@@ -194,6 +194,7 @@ ulimit -Hn
 ```
 
 # Break Nvidia GPU power limit
+`bootstrap` does this.
 ```
 doas rc-update add nvidia-powerd default
 ```
