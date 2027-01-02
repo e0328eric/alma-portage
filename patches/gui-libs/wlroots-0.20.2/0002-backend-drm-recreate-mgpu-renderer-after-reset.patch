@@ -1,0 +1,260 @@
+Subject: [PATCH 2/2] backend/drm: re-create the multi-GPU renderer after a GPU reset
+
+Outputs of a secondary GPU are displayed by copying each buffer with a renderer
+which is private to the DRM backend. Compositors can't see its "lost" signal,
+and nothing else listened to it. After a GPU reset, each commit failed with
+"Failed to begin render pass with multi-GPU destination buffer" and the outputs
+of this GPU stayed off until the compositor was restarted, even when unplugging
+and plugging the monitor again.
+
+Listen to the signal, and re-create the renderer, its allocator and the
+swapchains of the planes. Retry the copy in the same commit, because the
+compositor might not submit another frame when a commit fails. Do this at most
+once per second, so that a GPU which doesn't come back can't stall the outputs
+of the primary GPU.
+
+diff --git a/backend/drm/drm.c b/backend/drm/drm.c
+index bd29872..6574334 100644
+--- a/backend/drm/drm.c
++++ b/backend/drm/drm.c
+@@ -752,21 +752,7 @@ static bool drm_connector_state_update_primary_fb(struct wlr_drm_connector *conn
+ 
+ 	struct wlr_buffer *local_buf;
+ 	if (drm->mgpu_renderer.wlr_rend) {
+-		struct wlr_drm_format format = {0};
+-		if (!drm_plane_pick_render_format(plane, &format, &drm->mgpu_renderer)) {
+-			wlr_log(WLR_ERROR, "Failed to pick primary plane format");
+-			return false;
+-		}
+-
+-		// TODO: fallback to modifier-less buffer allocation
+-		bool ok = init_drm_surface(&plane->mgpu_surf, &drm->mgpu_renderer,
+-			source_buf->width, source_buf->height, &format);
+-		wlr_drm_format_finish(&format);
+-		if (!ok) {
+-			return false;
+-		}
+-
+-		local_buf = drm_surface_blit(&plane->mgpu_surf, source_buf,
++		local_buf = drm_plane_mgpu_blit(drm, plane, source_buf,
+ 			wait_timeline, wait_point);
+ 		if (local_buf == NULL) {
+ 			return false;
+@@ -1160,20 +1146,7 @@ static bool drm_connector_set_cursor(struct wlr_output *output,
+ 
+ 		struct wlr_buffer *local_buf;
+ 		if (drm->mgpu_renderer.wlr_rend) {
+-			struct wlr_drm_format format = {0};
+-			if (!drm_plane_pick_render_format(plane, &format, &drm->mgpu_renderer)) {
+-				wlr_log(WLR_ERROR, "Failed to pick cursor plane format");
+-				return false;
+-			}
+-
+-			bool ok = init_drm_surface(&plane->mgpu_surf, &drm->mgpu_renderer,
+-				buffer->width, buffer->height, &format);
+-			wlr_drm_format_finish(&format);
+-			if (!ok) {
+-				return false;
+-			}
+-
+-			local_buf = drm_surface_blit(&plane->mgpu_surf, buffer, NULL, 0);
++			local_buf = drm_plane_mgpu_blit(drm, plane, buffer, NULL, 0);
+ 			if (local_buf == NULL) {
+ 				return false;
+ 			}
+diff --git a/backend/drm/renderer.c b/backend/drm/renderer.c
+index af9908e..0daa5fb 100644
+--- a/backend/drm/renderer.c
++++ b/backend/drm/renderer.c
+@@ -11,36 +11,58 @@
+ #include "render/drm_format_set.h"
+ #include "render/pixel_format.h"
+ #include "render/wlr_renderer.h"
++#include "util/time.h"
++
++// Creating a renderer is slow: if the GPU keeps being reset, don't stall the
++// whole compositor by creating a new one for each commit
++#define RECOVERY_INTERVAL_MSEC 1000
++
++static void handle_renderer_lost(struct wl_listener *listener, void *data) {
++	struct wlr_drm_renderer *renderer =
++		wl_container_of(listener, renderer, renderer_lost);
++	// The renderer is still in use by our caller, it can't be destroyed here
++	renderer->lost = true;
++}
+ 
+ bool init_drm_renderer(struct wlr_drm_backend *drm,
+ 		struct wlr_drm_renderer *renderer) {
+ 	wlr_log(WLR_DEBUG, "Creating multi-GPU renderer");
+-	renderer->wlr_rend = renderer_autocreate_with_drm_fd(drm->fd);
+-	if (!renderer->wlr_rend) {
++	struct wlr_renderer *wlr_rend = renderer_autocreate_with_drm_fd(drm->fd);
++	if (!wlr_rend) {
+ 		return false;
+ 	}
+-	if (wlr_renderer_get_texture_formats(renderer->wlr_rend, WLR_BUFFER_CAP_DMABUF) == NULL) {
++	if (wlr_renderer_get_texture_formats(wlr_rend, WLR_BUFFER_CAP_DMABUF) == NULL) {
+ 		wlr_log(WLR_ERROR, "Renderer did not support importing DMA-BUFs");
+-		wlr_renderer_destroy(renderer->wlr_rend);
+-		renderer->wlr_rend = NULL;
++		wlr_renderer_destroy(wlr_rend);
+ 		return false;
+ 	}
+ 
+-	renderer->allocator = wlr_allocator_autocreate(&drm->backend, renderer->wlr_rend);
+-	if (renderer->allocator == NULL) {
+-		wlr_renderer_destroy(renderer->wlr_rend);
+-		renderer->wlr_rend = NULL;
++	struct wlr_allocator *allocator = wlr_allocator_autocreate(&drm->backend, wlr_rend);
++	if (allocator == NULL) {
++		wlr_renderer_destroy(wlr_rend);
+ 		return false;
+ 	}
+ 
++	// Only replace the previous renderer, if any, once nothing can fail
++	// anymore: the rest of the backend relies on wlr_rend being set on
++	// secondary GPUs
++	finish_drm_renderer(renderer);
++
++	renderer->wlr_rend = wlr_rend;
++	renderer->allocator = allocator;
++	renderer->lost = false;
++	renderer->renderer_lost.notify = handle_renderer_lost;
++	wl_signal_add(&wlr_rend->events.lost, &renderer->renderer_lost);
++
+ 	return true;
+ }
+ 
+ void finish_drm_renderer(struct wlr_drm_renderer *renderer) {
+-	if (!renderer) {
++	if (!renderer || !renderer->wlr_rend) {
+ 		return;
+ 	}
+ 
++	wl_list_remove(&renderer->renderer_lost.link);
+ 	wlr_allocator_destroy(renderer->allocator);
+ 	wlr_renderer_destroy(renderer->wlr_rend);
+ }
+@@ -88,7 +110,7 @@ bool init_drm_surface(struct wlr_drm_surface *surf,
+ 	return true;
+ }
+ 
+-struct wlr_buffer *drm_surface_blit(struct wlr_drm_surface *surf,
++static struct wlr_buffer *drm_surface_blit(struct wlr_drm_surface *surf,
+ 		struct wlr_buffer *buffer,
+ 		struct wlr_drm_syncobj_timeline *wait_timeline, uint64_t wait_point) {
+ 	struct wlr_renderer *renderer = surf->renderer->wlr_rend;
+@@ -144,6 +166,71 @@ error_tex:
+ 	return NULL;
+ }
+ 
++static bool recover_mgpu_renderer(struct wlr_drm_backend *drm) {
++	struct wlr_drm_renderer *renderer = &drm->mgpu_renderer;
++
++	int64_t now = get_current_time_msec();
++	if (renderer->last_recovery_msec != 0 &&
++			now - renderer->last_recovery_msec < RECOVERY_INTERVAL_MSEC) {
++		return false;
++	}
++	renderer->last_recovery_msec = now;
++
++	wlr_log(WLR_INFO, "GPU reset on %s, re-creating multi-GPU renderer", drm->name);
++
++	// The swapchains have been allocated for the old renderer. Buffers which
++	// are still being displayed are kept alive by their struct wlr_drm_fb.
++	for (size_t i = 0; i < drm->num_planes; i++) {
++		finish_drm_surface(&drm->planes[i].mgpu_surf);
++	}
++
++	if (!init_drm_renderer(drm, renderer)) {
++		wlr_log(WLR_ERROR, "Failed to re-create multi-GPU renderer after GPU reset");
++		return false;
++	}
++
++	return true;
++}
++
++static struct wlr_buffer *plane_mgpu_try_blit(struct wlr_drm_backend *drm,
++		struct wlr_drm_plane *plane, struct wlr_buffer *buffer,
++		struct wlr_drm_syncobj_timeline *wait_timeline, uint64_t wait_point) {
++	struct wlr_drm_format format = {0};
++	if (!drm_plane_pick_render_format(plane, &format, &drm->mgpu_renderer)) {
++		wlr_log(WLR_ERROR, "Failed to pick plane format");
++		return NULL;
++	}
++
++	// TODO: fallback to modifier-less buffer allocation
++	bool ok = init_drm_surface(&plane->mgpu_surf, &drm->mgpu_renderer,
++		buffer->width, buffer->height, &format);
++	wlr_drm_format_finish(&format);
++	if (!ok) {
++		return NULL;
++	}
++
++	return drm_surface_blit(&plane->mgpu_surf, buffer, wait_timeline, wait_point);
++}
++
++struct wlr_buffer *drm_plane_mgpu_blit(struct wlr_drm_backend *drm,
++		struct wlr_drm_plane *plane, struct wlr_buffer *buffer,
++		struct wlr_drm_syncobj_timeline *wait_timeline, uint64_t wait_point) {
++	struct wlr_drm_renderer *renderer = &drm->mgpu_renderer;
++
++	if (renderer->lost && !recover_mgpu_renderer(drm)) {
++		return NULL;
++	}
++
++	struct wlr_buffer *local_buf =
++		plane_mgpu_try_blit(drm, plane, buffer, wait_timeline, wait_point);
++	// We usually find out about GPU resets when trying to blit. Try again right
++	// away: the compositor might not submit another frame if this one fails.
++	if (local_buf == NULL && renderer->lost && recover_mgpu_renderer(drm)) {
++		local_buf = plane_mgpu_try_blit(drm, plane, buffer, wait_timeline, wait_point);
++	}
++	return local_buf;
++}
++
+ bool drm_plane_pick_render_format(struct wlr_drm_plane *plane,
+ 		struct wlr_drm_format *fmt, struct wlr_drm_renderer *renderer) {
+ 	const struct wlr_drm_format_set *render_formats =
+diff --git a/include/backend/drm/renderer.h b/include/backend/drm/renderer.h
+index 2cf98fd..4396e2f 100644
+--- a/include/backend/drm/renderer.h
++++ b/include/backend/drm/renderer.h
+@@ -3,6 +3,7 @@
+ 
+ #include <stdbool.h>
+ #include <stdint.h>
++#include <wayland-server-core.h>
+ #include <wlr/backend.h>
+ #include <wlr/render/wlr_renderer.h>
+ #include <wlr/util/addon.h>
+@@ -15,6 +16,10 @@ struct wlr_buffer;
+ struct wlr_drm_renderer {
+ 	struct wlr_renderer *wlr_rend;
+ 	struct wlr_allocator *allocator;
++
++	struct wl_listener renderer_lost;
++	bool lost; // the GPU has been reset, wlr_rend is unusable
++	int64_t last_recovery_msec;
+ };
+ 
+ struct wlr_drm_surface {
+@@ -34,8 +39,16 @@ bool init_drm_surface(struct wlr_drm_surface *surf,
+ 	const struct wlr_drm_format *drm_format);
+ void finish_drm_surface(struct wlr_drm_surface *surf);
+ 
+-struct wlr_buffer *drm_surface_blit(struct wlr_drm_surface *surf,
+-	struct wlr_buffer *buffer,
++/**
++ * Copy a buffer to a new one which is local to the secondary GPU and can be
++ * displayed on the plane. If the secondary GPU has been reset, its renderer is
++ * re-created first.
++ *
++ * On success, plane->mgpu_surf holds the timeline to wait for. The caller needs
++ * to unlock the returned buffer.
++ */
++struct wlr_buffer *drm_plane_mgpu_blit(struct wlr_drm_backend *drm,
++	struct wlr_drm_plane *plane, struct wlr_buffer *buffer,
+ 	struct wlr_drm_syncobj_timeline *wait_timeline, uint64_t wait_point);
+ 
+ bool drm_plane_pick_render_format(struct wlr_drm_plane *plane,

@@ -1,0 +1,110 @@
+Subject: [PATCH 1/2] render/gles2: handle contexts which can't be made current
+
+After a GPU reset, the NVIDIA driver refuses to make the lost context current:
+eglMakeCurrent() fails with EGL_BAD_CONTEXT. begin_buffer_pass() then returned
+early, before querying the graphics reset status, and never emitted the "lost"
+signal. Emit it in this case as well.
+
+Destroying such a renderer also issued glDelete*() calls although its context
+isn't current. If the context of another renderer is current, they would delete
+the objects of that renderer instead. Skip them: the objects are gone anyway.
+
+Restore the previous context when a render pass can't be started.
+
+diff --git a/render/gles2/renderer.c b/render/gles2/renderer.c
+index e362dae..435d2b7 100644
+--- a/render/gles2/renderer.c
++++ b/render/gles2/renderer.c
+@@ -54,16 +54,18 @@ static void destroy_buffer(struct wlr_gles2_buffer *buffer) {
+ 	wl_list_remove(&buffer->link);
+ 	wlr_addon_finish(&buffer->addon);
+ 
++	// If our context has been lost, its objects are already gone. Another
++	// renderer's context may still be current: don't delete objects from it.
+ 	struct wlr_egl_context prev_ctx;
+-	wlr_egl_make_current(buffer->renderer->egl, &prev_ctx);
++	if (wlr_egl_make_current(buffer->renderer->egl, &prev_ctx)) {
++		push_gles2_debug(buffer->renderer);
+ 
+-	push_gles2_debug(buffer->renderer);
+-
+-	glDeleteFramebuffers(1, &buffer->fbo);
+-	glDeleteRenderbuffers(1, &buffer->rbo);
+-	glDeleteTextures(1, &buffer->tex);
++		glDeleteFramebuffers(1, &buffer->fbo);
++		glDeleteRenderbuffers(1, &buffer->rbo);
++		glDeleteTextures(1, &buffer->tex);
+ 
+-	pop_gles2_debug(buffer->renderer);
++		pop_gles2_debug(buffer->renderer);
++	}
+ 
+ 	wlr_egl_destroy_image(buffer->renderer->egl, buffer->image);
+ 
+@@ -202,7 +204,8 @@ struct wlr_egl *wlr_gles2_renderer_get_egl(struct wlr_renderer *wlr_renderer) {
+ static void gles2_destroy(struct wlr_renderer *wlr_renderer) {
+ 	struct wlr_gles2_renderer *renderer = gles2_get_renderer(wlr_renderer);
+ 
+-	wlr_egl_make_current(renderer->egl, NULL);
++	// This fails if the context has been lost
++	bool current = wlr_egl_make_current(renderer->egl, NULL);
+ 
+ 	struct wlr_gles2_texture *tex, *tex_tmp;
+ 	wl_list_for_each_safe(tex, tex_tmp, &renderer->textures, link) {
+@@ -214,16 +217,18 @@ static void gles2_destroy(struct wlr_renderer *wlr_renderer) {
+ 		destroy_buffer(buffer);
+ 	}
+ 
+-	push_gles2_debug(renderer);
+-	glDeleteProgram(renderer->shaders.quad.program);
+-	glDeleteProgram(renderer->shaders.tex_rgba.program);
+-	glDeleteProgram(renderer->shaders.tex_rgbx.program);
+-	glDeleteProgram(renderer->shaders.tex_ext.program);
+-	pop_gles2_debug(renderer);
++	if (current) {
++		push_gles2_debug(renderer);
++		glDeleteProgram(renderer->shaders.quad.program);
++		glDeleteProgram(renderer->shaders.tex_rgba.program);
++		glDeleteProgram(renderer->shaders.tex_rgbx.program);
++		glDeleteProgram(renderer->shaders.tex_ext.program);
++		pop_gles2_debug(renderer);
+ 
+-	if (renderer->exts.KHR_debug) {
+-		glDisable(GL_DEBUG_OUTPUT_KHR);
+-		renderer->procs.glDebugMessageCallbackKHR(NULL, NULL);
++		if (renderer->exts.KHR_debug) {
++			glDisable(GL_DEBUG_OUTPUT_KHR);
++			renderer->procs.glDebugMessageCallbackKHR(NULL, NULL);
++		}
+ 	}
+ 
+ 	wlr_egl_unset_current(renderer->egl);
+@@ -244,6 +249,13 @@ static struct wlr_render_pass *gles2_begin_buffer_pass(struct wlr_renderer *wlr_
+ 
+ 	struct wlr_egl_context prev_ctx = {0};
+ 	if (!wlr_egl_make_current(renderer->egl, &prev_ctx)) {
++		// Some drivers (e.g. NVIDIA) refuse to make a context current after a
++		// GPU reset, so we never get to query the graphics reset status
++		EGLint error = eglGetError();
++		if (error == EGL_CONTEXT_LOST || error == EGL_BAD_CONTEXT) {
++			wlr_log(WLR_ERROR, "EGL context lost");
++			wl_signal_emit_mutable(&wlr_renderer->events.lost, NULL);
++		}
+ 		return NULL;
+ 	}
+ 
+@@ -255,12 +267,14 @@ static struct wlr_render_pass *gles2_begin_buffer_pass(struct wlr_renderer *wlr_
+ 
+ 	struct wlr_gles2_buffer *buffer = gles2_buffer_get_or_create(renderer, wlr_buffer);
+ 	if (!buffer) {
++		wlr_egl_restore_context(&prev_ctx);
+ 		return NULL;
+ 	}
+ 
+ 	struct wlr_gles2_render_pass *pass = begin_gles2_buffer_pass(buffer,
+ 		&prev_ctx, timer, options->signal_timeline, options->signal_point);
+ 	if (!pass) {
++		wlr_egl_restore_context(&prev_ctx);
+ 		return NULL;
+ 	}
+ 	return &pass->base;
