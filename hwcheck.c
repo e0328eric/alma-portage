@@ -2,15 +2,16 @@
 //
 //   gcc -O2 -Wall -o hwcheck hwcheck.c -lm
 //
-//   ./hwcheck        여섯 묶음을 차례로 검사한다
-//   ./hwcheck 5      5번 묶음만 검사한다 (./hwcheck 1 2처럼 여러 개도 된다)
+//   ./hwcheck        일곱 묶음을 차례로 검사한다
+//   ./hwcheck 7      7번 묶음만 검사한다 (./hwcheck 1 2처럼 여러 개도 된다)
 //   ./hwcheck -a     묻거나 기다리지 않고, 자동으로 알 수 있는 것만 검사한다
 //
-// 일반 사용자로 실행한다. 검사에 쓰는 명령이 없으면 그 패키지를 emerge --ask --oneshot으로 먼저 설치한다.
+// 일반 사용자로 실행한다. 검사에 쓰는 것이 없으면 그 패키지를 emerge --ask --oneshot으로 먼저 설치한다.
 
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <glob.h>
@@ -28,6 +29,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
@@ -42,13 +44,18 @@
 #define MODS "/lib/modules"
 #endif
 
-#define RATE 48000 // 소리 검사에 쓰는 초당 표본 수
+#ifndef GPU // 시험할 때 다른 드라이버로 바꿀 수 있게 이름을 한곳에 둔다
+#define GPU "NVIDIA"
+#endif
+
+#define RATE 48000    // 소리 검사에 쓰는 초당 표본 수
+#define GPU_WATTS 115 // 이 노트북의 GPU가 제한이 풀렸을 때 쓰는 전력
 #define LEN(a) (sizeof(a) / sizeof *(a))
 
 enum state { PASS, FAIL, SKIP }; // 통과, 실패, 확인 못 함
 
 static const char *RED = "\x1b[31m", *GREEN = "\x1b[32m", *YELLOW = "\x1b[33m", *CYAN = "\x1b[36m";
-static const char *BOLD = "\x1b[1m", *DIM = "\x1b[2m", *RESET = "\x1b[0m", *CLEAR = "\r\x1b[K";
+static const char *BOLD = "\x1b[1m", *DIM = "\x1b[2m", *BAR = "\x1b[7m", *RESET = "\x1b[0m", *CLEAR = "\r\x1b[K";
 
 static bool asking = true;         // false면 묻지도 기다리지도 않는다
 static bool screen = true;         // 출력이 터미널인지
@@ -58,7 +65,7 @@ static bool tty_raw, mouse_on;
 static char dim_dev[64]; // 밝기를 바꾼 장치와 원래 값. 도중에 끝나도 되돌린다
 static int dim_old = -1;
 static int group;       // 지금 검사하는 묶음
-static int count[7][3]; // 묶음별 통과, 실패, 확인 못 함
+static int count[8][3]; // 묶음별 통과, 실패, 확인 못 함
 
 // ---------------------------------------------------------------- 도우미
 
@@ -80,7 +87,7 @@ static const char *base(const char *path)
 }
 
 // 파일의 첫 줄을 읽는다
-__attribute__((format(printf, 3, 4))) static bool rd(char *buf, size_t n, const char *fmt, ...)
+[[gnu::format(printf, 3, 4)]] static bool rd(char *buf, size_t n, const char *fmt, ...)
 {
 	char path[512];
 	va_list ap;
@@ -103,7 +110,7 @@ static int rd_int(const char *path, int fallback)
 }
 
 // 목록 문자열 뒤에 쉼표로 이어 붙인다
-__attribute__((format(printf, 3, 4))) static void add(char *buf, size_t n, const char *fmt, ...)
+[[gnu::format(printf, 3, 4)]] static void add(char *buf, size_t n, const char *fmt, ...)
 {
 	size_t k = strlen(buf);
 	if (k && k + 3 < n)
@@ -320,19 +327,20 @@ static int as_root(char **argv, char *line)
 
 // ---------------------------------------------------------------- 필요한 패키지
 
-// 무엇이 깔려 있는지 짐작하지 않고, 이 프로그램이 부르는 명령을 모두 찾아본다
+// 무엇이 깔려 있는지 짐작하지 않고, 이 프로그램이 쓰는 명령과 라이브러리를 모두 찾아본다
 static void install_missing(const bool *want)
 {
 	static const struct {
-		const char *groups, *cmd, *pkg; // 쓰는 묶음, 명령, 그 명령이 든 패키지
+		const char *groups, *name, *pkg; // 쓰는 묶음, 명령이나 라이브러리, 그것이 든 패키지
 	} need[] = {
 		{ "1", "bluetoothctl", "net-wireless/bluez" },
 		{ "24", "aplay", "media-sound/alsa-utils" },
 		{ "24", "arecord", "media-sound/alsa-utils" },
 		{ "34", "dbus-send", "sys-apps/dbus" },
 		{ "34", "loginctl", "sys-auth/elogind" },
-		{ "46", "nvidia-smi", "x11-drivers/nvidia-drivers" },
+		{ "467", "nvidia-smi", "x11-drivers/nvidia-drivers" },
 		{ "5", "lsblk", "sys-apps/util-linux" },
+		{ "7", "libEGL.so.1", "media-libs/libglvnd" },
 	};
 	char *argv[LEN(need) + 5] = { NULL, "emerge", "--ask", "--oneshot" }, line[512] = "emerge --ask --oneshot";
 	int n = 4;
@@ -340,9 +348,9 @@ static void install_missing(const bool *want)
 		bool used = false;
 		for (const char *g = need[i].groups; *g; g++)
 			used |= want[*g - '0'];
-		if (!used || have(need[i].cmd))
+		if (!used || (strstr(need[i].name, ".so") ? dlopen(need[i].name, RTLD_LAZY) != NULL : have(need[i].name)))
 			continue;
-		printf("%s%s%s 명령이 없다 (%s)\n", YELLOW, need[i].cmd, RESET, need[i].pkg);
+		printf("필요한 것이 없다: %s%s%s (%s)\n", YELLOW, need[i].name, RESET, need[i].pkg);
 		if (strstr(line, need[i].pkg))
 			continue;
 		argv[n++] = (char *)need[i].pkg;
@@ -352,9 +360,9 @@ static void install_missing(const bool *want)
 		return;
 	printf("%s# %s%s\n", BOLD, line, RESET);
 	if (!asking || !have("emerge"))
-		printf("설치하지 않고 넘어간다. 그 명령이 필요한 검사는 건너뛴다\n");
+		printf("설치하지 않고 넘어간다. 그것이 필요한 검사는 건너뛴다\n");
 	else if (as_root(argv, line))
-		printf("%s설치가 끝나지 않았다.%s 그 명령이 필요한 검사는 건너뛴다\n", YELLOW, RESET);
+		printf("%s설치가 끝나지 않았다.%s 그것이 필요한 검사는 건너뛴다\n", YELLOW, RESET);
 }
 
 // ---------------------------------------------------------------- 1. Wi-Fi, 블루투스
@@ -1296,18 +1304,20 @@ static int games(int *ntsync)
 	return found;
 }
 
+// NVIDIA를 쓰는 프로그램 가운데 게임을 찾아 이름을 적는다
 static bool game_on_nvidia(char *note, size_t n)
 {
 	static char out[1 << 17];
-	if (RUN(out, 15000, "nvidia-smi", "-q", "-x", "-d", "PIDS"))
+	if (RUN(out, 15000, "nvidia-smi", "-q", "-d", "PIDS"))
 		return false;
-	for (char *p = out; (p = strstr(p, "<pid>"));) {
-		int pid = atoi(p += 5);
-		char *name = strstr(p, "<process_name>");
+	for (char *p = out; (p = strstr(p, "Process ID"));) { // Process ID : 번호, 그 아래에 Name : 경로
+		int pid = atoi(p + strcspn(p, ":") + 1);
+		char *name = strstr(p += 10, "Name ");
 		if (!name || !is_game(pid))
 			continue;
-		name += 14;
-		name[strcspn(name, "<")] = 0;
+		name += strcspn(name, ":");
+		name += strspn(name, ": ");
+		name[strcspn(name, "\n")] = 0;
 		char *cut = strrchr(name, '\\') ? strrchr(name, '\\') : strrchr(name, '/'); // 윈도우 게임은 경로에 \를 쓴다
 		snprintf(note, n, "%s", cut ? cut + 1 : name);
 		return true;
@@ -1342,6 +1352,370 @@ static void game_group(void)
 		report(SKIP, "게임", "켜진 게임이 없다");
 }
 
+// ---------------------------------------------------------------- 7. GPU 부하와 전력 제한
+
+// 부하를 거는 프로세스와 함께 보는 메모리
+static struct {
+	volatile int loops;      // 점 하나를 그릴 때 계산을 되풀이하는 횟수
+	volatile unsigned drawn; // 지금까지 그린 화면 수
+	char why[200];           // 부하를 걸지 못한 이유
+} *load;
+
+// 화면 전체를 덮는 삼각형 하나를 그린다
+static const char *vertex_code = "#version 430\n"
+	"out vec2 at;\n"
+	"void main()\n"
+	"{\n"
+	"	at = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0;\n"
+	"	gl_Position = vec4(at * 2.0 - 1.0, 0.0, 1.0);\n"
+	"}\n";
+
+// 바로 전 그림을 읽어 점마다 곱셈과 덧셈을 되풀이한다. 값은 0과 1 사이에서 계속 제멋대로 바뀐다
+static const char *pixel_code = "#version 430\n"
+	"layout(binding = 0) uniform sampler2D before;\n"
+	"layout(location = 0) uniform int loops;\n"
+	"in vec2 at;\n"
+	"out vec4 color;\n"
+	"void main()\n"
+	"{\n"
+	"	vec4 place = vec4(at, 1.0 - at) * 0.3 + 0.1;\n"
+	"	vec4 a = texture(before, at) * 0.5 + place, b = texture(before, at.yx) * 0.5 + place.wzyx;\n"
+	"	vec4 c = a.zwxy * 0.9 + 0.05, d = b.yxwz * 0.9 + 0.05;\n"
+	"	for (int i = 0; i < loops; i++) {\n"
+	"		a *= 3.9 * (1.0 - a);\n"
+	"		b *= 3.9 * (1.0 - b);\n"
+	"		c *= 3.9 * (1.0 - c);\n"
+	"		d *= 3.9 * (1.0 - d);\n"
+	"	}\n"
+	"	color = vec4((a + b + c + d).rgb * 0.25, 0.5);\n"
+	"}\n";
+
+// 보이지 않는 4K 그림을 GPU에 쉬지 않고 그리게 한다. 부모가 멈출 때까지 돌고, 못 하면 이유를 적고 돌아온다
+// EGL과 OpenGL 헤더가 없어도 컴파일되도록 쓰는 함수와 숫자를 직접 적는다
+static void gpu_work(void)
+{
+	unsetenv("__EGL_VENDOR_LIBRARY_FILENAMES"); // 내장 그래픽만 쓰게 해 둔 설정이 있어도 NVIDIA를 찾게 한다
+	unsetenv("__EGL_VENDOR_LIBRARY_DIRS");
+	void *lib = dlopen("libEGL.so.1", RTLD_NOW), *dev[16], *gpu = NULL, *config, *fence[2] = { NULL, NULL };
+	void *(*find)(const char *) = lib ? (void *(*)(const char *))dlsym(lib, "eglGetProcAddress") : NULL;
+	unsigned program, image[2], frame_id;
+	int n = 0, ok = 0;
+	double layers = 1; // 한 번에 겹쳐 그리는 장수. 15밀리초쯤 걸리도록 맞춰 간다
+
+	if (!find) {
+		snprintf(load->why, sizeof load->why, "libEGL.so.1이 없다");
+		return;
+	}
+#define FN(type, name, ...)                                                                                                \
+	type (*name)(__VA_ARGS__) = (type(*)(__VA_ARGS__))find(#name);                                                     \
+	if (!name) {                                                                                                       \
+		snprintf(load->why, sizeof load->why, #name "이 없다");                                                    \
+		return;                                                                                                    \
+	}
+	FN(unsigned, eglQueryDevicesEXT, int, void **, int *)
+	FN(void *, eglGetPlatformDisplayEXT, unsigned, void *, const int *)
+	FN(unsigned, eglInitialize, void *, int *, int *)
+	FN(const char *, eglQueryString, void *, int)
+	FN(unsigned, eglBindAPI, unsigned)
+	FN(unsigned, eglChooseConfig, void *, const int *, void **, int, int *)
+	FN(void *, eglCreateContext, void *, void *, void *, const int *)
+	FN(void *, eglCreatePbufferSurface, void *, void *, const int *)
+	FN(unsigned, eglMakeCurrent, void *, void *, void *, void *)
+
+	// 내장 그래픽이 아니라 NVIDIA 장치를 고른다
+	if (!eglQueryDevicesEXT(LEN(dev), dev, &n))
+		n = 0;
+	for (int i = 0; i < n && !gpu; i++) {
+		void *d = eglGetPlatformDisplayEXT(0x313f /* EGL_PLATFORM_DEVICE_EXT */, dev[i], NULL);
+		const char *maker = d && eglInitialize(d, NULL, NULL) ? eglQueryString(d, 0x3053 /* EGL_VENDOR */) : NULL;
+		if (maker && strstr(maker, GPU))
+			gpu = d;
+	}
+	if (!gpu) {
+		snprintf(load->why, sizeof load->why, "EGL 장치 %d개 가운데 " GPU "가 없다", n);
+		return;
+	}
+	void *context = NULL, *surface = NULL; // 화면에 창을 띄우지 않으므로 1x1짜리 자리만 만든다
+	eglBindAPI(0x30a2 /* EGL_OPENGL_API */);
+	if (eglChooseConfig(gpu, (int[]){ 0x3033, 1, 0x3040, 8, 0x3038 }, &config, 1, &n) && n) { // pbuffer, OpenGL
+		context = eglCreateContext(gpu, config, NULL, NULL);
+		surface = eglCreatePbufferSurface(gpu, config, (int[]){ 0x3057, 1, 0x3056, 1, 0x3038 }); // 가로, 세로
+	}
+	if (!context || !eglMakeCurrent(gpu, surface, surface, context)) {
+		snprintf(load->why, sizeof load->why, "OpenGL을 시작하지 못했다");
+		return;
+	}
+
+	FN(unsigned, glCreateShader, unsigned)
+	FN(void, glShaderSource, unsigned, int, const char **, const int *)
+	FN(void, glCompileShader, unsigned)
+	FN(unsigned, glCreateProgram, void)
+	FN(void, glAttachShader, unsigned, unsigned)
+	FN(void, glLinkProgram, unsigned)
+	FN(void, glGetProgramiv, unsigned, unsigned, int *)
+	FN(void, glUseProgram, unsigned)
+	FN(void, glUniform1i, int, int)
+	FN(void, glGenTextures, int, unsigned *)
+	FN(void, glBindTexture, unsigned, unsigned)
+	FN(void, glTexStorage2D, unsigned, int, unsigned, int, int)
+	FN(void, glTexParameteri, unsigned, unsigned, int)
+	FN(void, glGenFramebuffers, int, unsigned *)
+	FN(void, glBindFramebuffer, unsigned, unsigned)
+	FN(void, glFramebufferTexture2D, unsigned, unsigned, unsigned, unsigned, int)
+	FN(void, glViewport, int, int, int, int)
+	FN(void, glEnable, unsigned)
+	FN(void, glBlendFunc, unsigned, unsigned)
+	FN(void, glDrawArraysInstanced, unsigned, int, int, int)
+	FN(void *, glFenceSync, unsigned, unsigned)
+	FN(unsigned, glClientWaitSync, void *, unsigned, uint64_t)
+	FN(void, glDeleteSync, void *)
+	FN(void, glFlush, void)
+#undef FN
+
+	program = glCreateProgram();
+	for (int i = 0; i < 2; i++) {
+		unsigned shader = glCreateShader(i ? 0x8b30 /* GL_FRAGMENT_SHADER */ : 0x8b31 /* GL_VERTEX_SHADER */);
+		glShaderSource(shader, 1, i ? &pixel_code : &vertex_code, NULL);
+		glCompileShader(shader);
+		glAttachShader(program, shader);
+	}
+	glLinkProgram(program);
+	glGetProgramiv(program, 0x8b82 /* GL_LINK_STATUS */, &ok);
+	if (!ok) {
+		snprintf(load->why, sizeof load->why, "그리는 프로그램을 드라이버가 받지 않는다");
+		return;
+	}
+	glUseProgram(program);
+	glGenTextures(2, image);
+	for (int i = 0; i < 2; i++) {
+		glBindTexture(0x0de1 /* GL_TEXTURE_2D */, image[i]);
+		glTexStorage2D(0x0de1, 1, 0x881a /* GL_RGBA16F */, 3840, 2160);
+		glTexParameteri(0x0de1, 0x2801 /* GL_TEXTURE_MIN_FILTER */, 0x2601 /* GL_LINEAR */);
+	}
+	glGenFramebuffers(1, &frame_id);
+	glBindFramebuffer(0x8d40 /* GL_FRAMEBUFFER */, frame_id);
+	glViewport(0, 0, 3840, 2160);
+	glEnable(0x0be2 /* GL_BLEND */);
+	glBlendFunc(0x0302 /* GL_SRC_ALPHA */, 0x0303 /* GL_ONE_MINUS_SRC_ALPHA */);
+
+	double last = now();
+	for (unsigned i = 0; !stop; i++) { // 두 장을 번갈아 읽고 그린다
+		glUniform1i(0, load->loops);
+		glBindTexture(0x0de1, image[i & 1]);
+		glFramebufferTexture2D(0x8d40, 0x8ce0 /* GL_COLOR_ATTACHMENT0 */, 0x0de1, image[~i & 1], 0);
+		glDrawArraysInstanced(4 /* GL_TRIANGLES */, 0, 3, layers);
+		fence[i & 1] = glFenceSync(0x9117 /* GL_SYNC_GPU_COMMANDS_COMPLETE */, 0);
+		glFlush();
+		void *old = fence[~i & 1]; // 앞 장이 끝나기를 CPU를 쓰지 않고 기다린다
+		while (old && !stop && glClientWaitSync(old, 0, 0) == 0x911b /* GL_TIMEOUT_EXPIRED */)
+			usleep(300);
+		if (old)
+			glDeleteSync(old);
+		load->drawn += layers;
+		double t = now(), ratio = 0.015 / (t - last);
+		last = t;
+		layers = fmax(1, layers * fmin(2, fmax(0.5, ratio)));
+	}
+}
+
+struct gpu {
+	double watts, limit, max; // 지금 쓰는 전력, 지금 걸린 제한, 목표
+	int mhz, temp, busy;
+};
+
+static bool gpu_now(struct gpu *g)
+{
+	char out[512], *p = out;
+	double v[6] = { 0 };
+	if (RUN(out, 5000, "nvidia-smi", "--format=csv,noheader,nounits",
+	        "--query-gpu=power.draw,enforced.power.limit,power.max_limit,clocks.gr,temperature.gpu,utilization.gpu"))
+		return false;
+	for (size_t i = 0; i < LEN(v) && p; i++) { // 알려 주지 않는 값은 [N/A]로 오고 0으로 읽힌다
+		v[i] = strtod(p, NULL);
+		p = strchr(p, ',');
+		p = p ? p + 1 : NULL;
+	}
+	*g = (struct gpu){ v[0], v[1], v[2] > 0 ? fmin(v[2], GPU_WATTS) : GPU_WATTS, v[3], v[4], v[5] };
+	return v[0] > 0;
+}
+
+// sec초 동안 전력을 재면서 보여 준다. 뒤쪽 절반의 평균을 돌려주고, 재지 못하면 -1
+static double watch_gpu(double sec, double left, struct gpu *g, double *top, double *limit)
+{
+	double start = now(), sum = 0;
+	int n = 0;
+	for (double t; (t = now() - start) < sec && !stop; nap(400)) {
+		if (!gpu_now(g))
+			return -1;
+		*top = fmax(*top, g->watts);
+		*limit = fmax(*limit, g->limit);
+		if (t >= sec / 2) {
+			sum += g->watts;
+			n++;
+		}
+		int bar = fmin(16, 16 * g->watts / g->max);
+		status("GPU 부하 [%s%s%*s%s%*s] %.0fW / %.0fW, %dMHz, %d도, %d%%  %s%.0f초 남음%s", g->watts < 0.8 * g->max ? YELLOW : GREEN,
+		       BAR, bar, "", RESET, 16 - bar, "", g->watts, g->max, g->mhz, g->temp, g->busy, DIM, left - t, RESET);
+	}
+	return n ? sum / n : -1;
+}
+
+static bool powerd_on(void)
+{
+	char name[64];
+	bool on = false;
+	struct dirent *e;
+	DIR *d = opendir(PROC);
+	while (d && !on && (e = readdir(d)))
+		on = isdigit((unsigned char)e->d_name[0]) && rd(name, sizeof name, PROC "/%.20s/comm", e->d_name) &&
+		     !strcmp(name, "nvidia-powerd");
+	if (d)
+		closedir(d);
+	return on;
+}
+
+// 드라이버가 이 노트북에서는 Dynamic Boost를 쓸 수 없다고 하는지 본다
+static bool no_boost(void)
+{
+	char line[256];
+	bool no = false;
+	glob_t g;
+	if (glob(PROC "/driver/nvidia/gpus/*/power", 0, NULL, &g))
+		return false;
+	for (size_t i = 0; i < g.gl_pathc; i++) {
+		FILE *f = fopen(g.gl_pathv[i], "r");
+		while (f && fgets(line, sizeof line, f))
+			no |= strstr(line, "Dynamic Boost") && strstr(line, "Not Supported");
+		if (f)
+			fclose(f);
+	}
+	globfree(&g);
+	return no;
+}
+
+static bool no_game(char *note, size_t n)
+{
+	int ntsync;
+	snprintf(note, n, "%s", "");
+	return !games(&ntsync);
+}
+
+// 충전기가 꽂혀 있는지 본다. 알 수 없으면 꽂힌 것으로 친다
+static bool charger(char *note, size_t n)
+{
+	bool found = false, on = false;
+	glob_t g;
+	snprintf(note, n, "%s", "");
+	if (glob(SYS "/class/power_supply/*/online", 0, NULL, &g))
+		return true;
+	for (size_t i = 0; i < g.gl_pathc; i++) {
+		char type[32];
+		bool online = rd_int(g.gl_pathv[i], 0);
+		*strrchr(g.gl_pathv[i], '/') = 0;
+		if (rd(type, sizeof type, "%s/type", g.gl_pathv[i]) && !strcmp(type, "Mains")) {
+			found = true;
+			on |= online;
+		}
+	}
+	globfree(&g);
+	return on || !found;
+}
+
+static bool fast_mode(char *note, size_t n)
+{
+	return !rd(note, n, SYS "/firmware/acpi/platform_profile") || !strcmp(note, "performance") || !strcmp(note, "max-power");
+}
+
+static void gpu_group(void)
+{
+	// 되풀이가 적으면 메모리를, 많으면 계산 장치를 더 많이 쓴다. 첫 번째는 예열이라 비교하지 않는다
+	static const int recipe[] = { 64, 64, 16, 256 };
+	char note[512], mode[64];
+	struct gpu g, idle;
+	bool powerd = powerd_on();
+
+	if (powerd)
+		report(PASS, "전력 서비스", "nvidia-powerd가 돌고 있다");
+	else if (no_boost())
+		report(FAIL, "전력 서비스", "드라이버가 이 노트북은 Dynamic Boost를 지원하지 않는다고 한다");
+	else if (have("nvidia-powerd"))
+		report(FAIL, "전력 서비스",
+		       "nvidia-powerd가 꺼져 있다. root로 rc-update add nvidia-powerd default와 rc-service nvidia-powerd start를 실행한다");
+	else
+		report(FAIL, "전력 서비스", "nvidia-powerd가 없다. nvidia-drivers를 USE=powerd로 다시 설치한다");
+
+	if (!have("nvidia-smi")) {
+		report(SKIP, "GPU 부하", "nvidia-smi가 없어 확인하지 못했다");
+		return;
+	}
+	wait_for("켜 둔 게임을 끄세요", 60, no_game, note, sizeof note);
+	if (!wait_for("충전기를 꽂으세요", 60, charger, note, sizeof note)) {
+		report(SKIP, "GPU 부하", "배터리로는 전력을 다 쓰지 않는다. 충전기를 꽂고 다시 실행한다");
+		return;
+	}
+	bool fast = wait_for("Fn+Q로 performance 모드를 고르세요", 60, fast_mode, mode, sizeof mode);
+	if (stop)
+		return;
+	if (!gpu_now(&idle)) {
+		report(FAIL, "GPU 부하", "nvidia-smi가 전력을 알려 주지 않는다");
+		return;
+	}
+
+	load = mmap(NULL, sizeof *load, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	if (load == MAP_FAILED)
+		return;
+	load->loops = recipe[0];
+	pid_t pid = fork();
+	if (!pid) {
+		prctl(PR_SET_PDEATHSIG, SIGKILL); // 이 프로그램이 죽으면 부하도 멈춘다
+		gpu_work();
+		_exit(1);
+	}
+	status("GPU에 부하를 거는 중");
+	for (double end = now() + 20; !load->drawn && !*load->why && !stop && now() < end;)
+		nap(100);
+
+	// 이 GPU가 전력을 가장 많이 쓰는 부하를 먼저 찾고, 그 부하로 잰다
+	double top = 0, limit = 0, most = 0, watts = -1, left = 34;
+	int best = recipe[0];
+	for (size_t i = 0; i < LEN(recipe) && load->drawn; i++, left -= 4) {
+		load->loops = recipe[i];
+		double w = watch_gpu(4, left, &g, &top, &limit);
+		if (i && w > most) {
+			most = w;
+			best = recipe[i];
+		}
+	}
+	load->loops = best;
+	if (load->drawn)
+		watts = watch_gpu(18, left, &g, &top, &limit);
+	bool alive = pid > 0 && !waitpid(pid, NULL, WNOHANG);
+	if (alive) {
+		kill(pid, SIGKILL);
+		reap(pid);
+	}
+
+	if (watts < 0 || !alive) {
+		report(FAIL, "GPU 부하", "부하를 걸지 못했다: %s",
+		       *load->why    ? load->why
+		       : !alive      ? "그래픽 드라이버가 도중에 멈췄다"
+		       : load->drawn ? "nvidia-smi가 전력을 알려 주지 않는다"
+		                     : "20초 안에 아무것도 그리지 못했다");
+		return;
+	}
+	snprintf(note, sizeof note, "평균 %.0fW, 최고 %.0fW, %dMHz, %d도", watts, top, g.mhz, g.temp);
+	if (idle.limit > 0)
+		add(note, sizeof note, "제한 %.0fW → %.0fW", idle.limit, limit);
+	if (watts >= 0.8 * g.max)
+		report(PASS, "GPU 부하", "%s", note);
+	else
+		report(FAIL, "GPU 부하", "%s. %.0fW에 못 미친다%s", note, g.max,
+		       no_boost() ? ""
+		       : !powerd  ? ". nvidia-powerd를 켠다"
+		       : !fast    ? ". Fn+Q로 performance 모드를 고른다"
+		                  : ". 충전기를 꽂은 채 재부팅하고 다시 해 본다");
+}
+
 // ----------------------------------------------------------------
 
 static void on_signal(int sig)
@@ -1370,6 +1744,7 @@ int main(int argc, char **argv)
 		{ "절전 후 복귀", sleep_group },
 		{ "외부 모니터, USB 메모리, SD 카드, 게임패드", plug_group },
 		{ "Steam 게임 하나", game_group },
+		{ "GPU 부하와 전력 제한", gpu_group },
 	};
 	bool want[LEN(groups)] = { false }, any = false;
 	struct utsname u;
@@ -1378,10 +1753,10 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-a"))
 			asking = false;
-		else if (argv[i][0] >= '1' && argv[i][0] <= '6' && !argv[i][1])
+		else if (argv[i][0] >= '1' && argv[i][0] <= '7' && !argv[i][1])
 			any = want[argv[i][0] - '0'] = true;
 		else {
-			printf("사용법: %s [-a] [1-6 ...]\n  -a  묻거나 기다리지 않고 자동으로 알 수 있는 것만 검사한다\n", argv[0]);
+			printf("사용법: %s [-a] [1-7 ...]\n  -a  묻거나 기다리지 않고 자동으로 알 수 있는 것만 검사한다\n", argv[0]);
 			for (size_t g = 1; g < LEN(groups); g++)
 				printf("  %zu   %s\n", g, groups[g].title);
 			return strcmp(argv[i], "-h") ? 2 : 0;
@@ -1394,7 +1769,7 @@ int main(int argc, char **argv)
 	if (!isatty(0) || !screen || tcgetattr(0, &tty_old))
 		asking = false;
 	if (!screen || getenv("NO_COLOR"))
-		RED = GREEN = YELLOW = CYAN = BOLD = DIM = RESET = "";
+		RED = GREEN = YELLOW = CYAN = BOLD = DIM = BAR = RESET = "";
 	if (!screen)
 		CLEAR = "";
 	sigaction(SIGINT, &sa, NULL);
