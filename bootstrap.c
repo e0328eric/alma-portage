@@ -15,10 +15,10 @@ int main(void) {
 
     while (getline(&line, &cap, f) != -1) {
         char *p = line + strspn(line, " \t");
-	p[strcspn(p, " \t\r\n#")] = '\0';
-	if (!*p) continue;
-	if (n == MAX - 1) errx(1, "%s: too many atoms", "world");
-	if (!(args[n++] = strdup(p))) err(1, "strdup");
+        p[strcspn(p, " \t\r\n#")] = '\0';
+        if (!*p) continue;
+        if (n == MAX - 1) errx(1, "%s: too many atoms", "world");
+        if (!(args[n++] = strdup(p))) err(1, "strdup");
     }
     if (ferror(f)) err(1, "%s", "world");
     if (n == 2) errx(1, "%s: no atoms", "world");

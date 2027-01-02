@@ -1406,11 +1406,11 @@ static void gpu_work(void)
 		snprintf(load->why, sizeof load->why, "libEGL.so.1이 없다");
 		return;
 	}
-#define FN(type, name, ...)                                                                                                \
-	type (*name)(__VA_ARGS__) = (type(*)(__VA_ARGS__))find(#name);                                                     \
-	if (!name) {                                                                                                       \
-		snprintf(load->why, sizeof load->why, #name "이 없다");                                                    \
-		return;                                                                                                    \
+#define FN(type, name, ...)                                                                        \
+	type (*name)(__VA_ARGS__) = (type(*)(__VA_ARGS__))find(#name);                                 \
+	if (!name) {                                                                                   \
+		snprintf(load->why, sizeof load->why, #name "이 없다");                                    \
+		return;                                                                                    \
 	}
 	FN(unsigned, eglQueryDevicesEXT, int, void **, int *)
 	FN(void *, eglGetPlatformDisplayEXT, unsigned, void *, const int *)
